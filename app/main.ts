@@ -1,11 +1,16 @@
 import OpenAI from "openai";
-import type { ChatCompletionTool } from "openai/resources";
+import type {
+  ChatCompletionMessageParam,
+  ChatCompletionTool,
+} from "openai/resources";
 import * as fs from "fs";
 
-const READ_TOOL: ChatCompletionTool = {
+const READ = "Read";
+
+const READ_TOOL = {
   type: "function",
   function: {
-    name: "Read",
+    name: READ,
     description: "Read and return the contents of a file",
     parameters: {
       type: "object",
@@ -18,15 +23,23 @@ const READ_TOOL: ChatCompletionTool = {
       required: ["file_path"],
     },
   },
-};
+} satisfies ChatCompletionTool;
 
-function read(filePath: string) {
-  return fs.readFileSync(filePath).toString();
-}
+const toolFunctions: Record<string, Function> = {
+  [READ]: ({ file_path }: { file_path: string }) => {
+    return fs.readFileSync(file_path).toString();
+  },
+};
 
 function tryJSONParse(jsonString: string) {
   try {
-    return JSON.parse(jsonString);
+    const result: unknown = JSON.parse(jsonString);
+
+    if (typeof result !== "object" || !result) {
+      throw new Error("Expected to parse a JSON object");
+    }
+
+    return result;
   } catch (error) {
     console.error("Failed JSON parse");
     throw error;
@@ -51,33 +64,55 @@ async function main() {
     baseURL,
   });
 
-  const response = await client.chat.completions.create({
-    model: "anthropic/claude-haiku-4.5",
-    messages: [{ role: "user", content: prompt }],
-    tools: [READ_TOOL],
-  });
+  const messages: ChatCompletionMessageParam[] = [
+    { role: "user", content: prompt },
+  ];
 
-  if (!response.choices || response.choices.length === 0) {
-    throw new Error("no choices in response");
-  }
+  async function agentLoop() {
+    while (true) {
+      const response = await client.chat.completions.create({
+        model: "anthropic/claude-haiku-4.5",
+        messages,
+        tools: [READ_TOOL],
+      });
 
-  const toolCall = response.choices[0].message.tool_calls?.[0];
+      const [firstChoice] = response.choices;
 
-  if (toolCall?.type === "function") {
-    if (toolCall.function.name === "Read") {
-      const args = tryJSONParse(toolCall.function.arguments);
-      const filePath = args.file_path;
-
-      if (typeof filePath !== "string") {
-        throw new Error("Expected a string for file_path");
+      if (!firstChoice) {
+        throw new Error("no choices in response");
       }
 
-      console.log(read(filePath));
-      return;
+      messages.push(firstChoice.message);
+
+      const toolCalls = firstChoice.message.tool_calls ?? [];
+
+      if (toolCalls.length === 0) {
+        console.error(`messages:\n${JSON.stringify(messages, null, 2)}`);
+        console.log(firstChoice.message.content);
+        return;
+      }
+
+      for (const toolCall of toolCalls) {
+        if (toolCall.type !== "function") {
+          throw new Error("Unexpected tool type");
+        }
+
+        const toolName = toolCall.function.name;
+        const toolArgs = tryJSONParse(toolCall.function.arguments);
+        const result = toolFunctions[toolName]?.(toolArgs);
+
+        console.error(`'${toolName}' result: ${result}`);
+
+        messages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          content: result,
+        });
+      }
     }
   }
 
-  console.log(response.choices[0].message.content);
+  agentLoop();
 }
 
 main();

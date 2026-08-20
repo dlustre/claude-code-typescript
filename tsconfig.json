@@ -23,9 +23,10 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false,
-    // Required in new TypeScript version.
+    // Dennis: Settings I added.
     "types": [
       "node"
     ],
+    "noUncheckedIndexedAccess": true
   }
 }
