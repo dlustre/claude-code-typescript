@@ -6,7 +6,6 @@ import type {
 import * as fs from "fs";
 
 const READ = "Read";
-
 const READ_TOOL = {
   type: "function",
   function: {
@@ -25,9 +24,36 @@ const READ_TOOL = {
   },
 } satisfies ChatCompletionTool;
 
+const WRITE = "Write";
+const WRITE_TOOL = {
+  type: "function",
+  function: {
+    name: WRITE,
+    description: "Write content to a file",
+    parameters: {
+      type: "object",
+      required: ["file_path", "content"],
+      properties: {
+        file_path: {
+          type: "string",
+          description: "The path of the file to write to",
+        },
+        content: {
+          type: "string",
+          description: "The content to write to the file",
+        },
+      },
+    },
+  },
+} satisfies ChatCompletionTool;
+
 const toolFunctions: Record<string, Function> = {
   [READ]: ({ file_path }: { file_path: string }) => {
     return fs.readFileSync(file_path).toString();
+  },
+  [WRITE]: ({ file_path, content }: { file_path: string; content: string }) => {
+    fs.writeFileSync(file_path, content);
+    return "Created the file";
   },
 };
 
@@ -73,7 +99,7 @@ async function main() {
       const response = await client.chat.completions.create({
         model: "anthropic/claude-haiku-4.5",
         messages,
-        tools: [READ_TOOL],
+        tools: [READ_TOOL, WRITE_TOOL],
       });
 
       const [firstChoice] = response.choices;
