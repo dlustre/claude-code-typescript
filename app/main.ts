@@ -4,6 +4,7 @@ import type {
   ChatCompletionTool,
 } from "openai/resources";
 import * as fs from "fs";
+import * as child_process from "child_process";
 
 const READ = "Read";
 const READ_TOOL = {
@@ -47,13 +48,45 @@ const WRITE_TOOL = {
   },
 } satisfies ChatCompletionTool;
 
+const BASH = "Bash";
+const BASH_TOOL = {
+  type: "function",
+  function: {
+    name: BASH,
+    description: "Execute a shell command",
+    parameters: {
+      type: "object",
+      required: ["command"],
+      properties: {
+        command: {
+          type: "string",
+          description: "The command to execute",
+        },
+      },
+    },
+  },
+} satisfies ChatCompletionTool;
+
 const toolFunctions: Record<string, Function> = {
   [READ]: ({ file_path }: { file_path: string }) => {
-    return fs.readFileSync(file_path).toString();
+    return fs.readFileSync(file_path, { encoding: "utf-8" });
   },
   [WRITE]: ({ file_path, content }: { file_path: string; content: string }) => {
     fs.writeFileSync(file_path, content);
     return "Created the file";
+  },
+  [BASH]: ({ command }: { command: string }) => {
+    try {
+      return child_process.execSync(command, { encoding: "utf-8" });
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+
+      if ("stderr" in error) {
+        return error.stderr;
+      }
+    }
   },
 };
 
@@ -99,7 +132,7 @@ async function main() {
       const response = await client.chat.completions.create({
         model: "anthropic/claude-haiku-4.5",
         messages,
-        tools: [READ_TOOL, WRITE_TOOL],
+        tools: [READ_TOOL, WRITE_TOOL, BASH_TOOL],
       });
 
       const [firstChoice] = response.choices;
